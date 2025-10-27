@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🚀 집현전 대시보드</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Firebase SDK Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, getDocs, orderBy, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables for Firebase (MUST be defined and accessed this way)
+        window.__app_id = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        window.__firebase_config = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        window.__initial_auth_token = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        window.initializeApp = initializeApp;
+        window.getAuth = getAuth;
+        window.signInAnonymously = signInAnonymously;
+        window.signInWithCustomToken = signInWithCustomToken;
+        window.onAuthStateChanged = onAuthStateChanged;
+        window.getFirestore = getFirestore;
+        window.addDoc = addDoc;
+        window.onSnapshot = onSnapshot;
+        window.collection = collection;
+        window.query = query;
+        window.where = where;
+        window.setLogLevel = setLogLevel;
+        
+    </script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap');
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #f8fafc;
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 900px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 40vh;
+            max-height: 400px;
+        }
+        @media (max-width: 768px) {
+            .chart-container {
+                height: 50vh;
+            }
+        }
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 255, 255, 0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            display: none; /* Hidden by default */
+            justify-content: center;
+            align-items: center;
+            z-index: 2000;
+        }
+        .modal-content {
+            background: white;
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+            width: 90%;
+            max-width: 500px;
+        }
+        
+        /* New Styles for Calendar Viewer */
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 1px;
+            background-color: #e5e7eb; /* Light border effect */
+            border: 1px solid #e5e7eb;
+            border-radius: 4px;
+        }
+        .calendar-header-cell {
+            padding: 8px 4px;
+            font-weight: 700;
+            text-align: center;
+            background-color: #f9fafb;
+            font-size: 0.875rem; /* sm */
+        }
+        .calendar-day-cell {
+            min-height: 100px;
+            background-color: white;
+            padding: 4px;
+            font-size: 0.875rem;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            overflow: hidden;
+        }
+        .calendar-day-cell:hover {
+            background-color: #f3f4f6;
+        }
+        .calendar-day-cell.current-month {
+            opacity: 1;
+        }
+        .calendar-day-cell:not(.current-month) {
+            opacity: 0.6;
+        }
+        .calendar-day-cell.today {
+            border: 2px solid #4f46e5; /* Indigo border for today */
+        }
+        .calendar-day-cell .day-number {
+            font-weight: 700;
+            text-align: right;
+            padding-right: 4px;
+            margin-bottom: 4px;
+            display: block;
+        }
+        .schedule-item-cal {
+            font-size: 0.75rem; /* xs */
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            padding: 2px 4px;
+            margin-top: 1px;
+            border-radius: 4px;
+            font-weight: 500;
+        }
+        .user-송윤섭 { background-color: #e0e7ff; color: #4338ca; } /* Indigo-100 */
+        .user-신진호 { background-color: #dbeafe; color: #2563eb; } /* Blue-100 */
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <!-- Loading Overlay -->
+    <div id="loadingOverlay" class="loading-overlay">
+        <div class="text-indigo-600 text-xl font-bold">데이터 로딩 중...</div>
+    </div>
+    
+    <!-- Schedule Modal (일정 추가 모달) -->
+    <div id="scheduleModal" class="modal-overlay">
+        <div class="modal-content">
+            <h3 class="text-2xl font-bold text-indigo-700 mb-4">🗓️ 새 일정 추가</h3>
+            <form id="scheduleForm" class="space-y-4">
+                <div>
+                    <label for="scheduleUserSelect" class="block text-sm font-medium text-gray-700">팀원 선택 (일정 소유자):</label>
+                    <select id="scheduleUserSelect" class="mt-1 w-full p-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 bg-white">
+                        <!-- Options populated by JS -->
+                    </select>
+                </div>
+                <!-- 날짜 입력 -->
+                <div>
+                    <label for="scheduleDate" class="block text-sm font-medium text-gray-700">날짜:</label>
+                    <input type="date" id="scheduleDate" required class="mt-1 w-full p-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+                <!-- 시간 입력 (30분 단위 STEP="1800" 적용) -->
+                <div class="flex space-x-4">
+                    <div class="w-1/2">
+                        <label for="scheduleStartTime" class="block text-sm font-medium text-gray-700">시작 시간 (선택):</label>
+                        <!-- step="1800" enforces 30-minute intervals -->
+                        <input type="time" id="scheduleStartTime" step="1800" class="mt-1 w-full p-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                    <div class="w-1/2">
+                        <label for="scheduleEndTime" class="block text-sm font-medium text-gray-700">종료 시간 (선택):</label>
+                        <input type="time" id="scheduleEndTime" step="1800" class="mt-1 w-full p-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                </div>
+                <!-- 주요 일정 내용 -->
+                <div>
+                    <label for="scheduleEvent" class="block text-sm font-medium text-gray-700">주요 일정 내용:</label>
+                    <input type="text" id="scheduleEvent" required placeholder="예: 외부 미팅, 개인 휴가, 집중 근무" class="mt-1 w-full p-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+                <!-- 상세 설명 -->
+                <div>
+                    <label for="scheduleDetails" class="block text-sm font-medium text-gray-700">상세 설명 (선택):</label>
+                    <textarea id="scheduleDetails" rows="2" placeholder="자세한 장소나 연락처 등" class="mt-1 w-full p-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"></textarea>
+                </div>
+                <div class="flex justify-end space-x-3">
+                    <button type="button" id="closeModalBtn" class="px-4 py-2 text-gray-600 bg-gray-200 rounded-lg hover:bg-gray-300 transition">취소</button>
+                    <button type="submit" class="px-4 py-2 font-bold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">일정 추가</button>
+                </div>
+            </form>
+            <p id="scheduleMessage" class="mt-3 text-sm text-center h-5"></p>
+        </div>
+    </div>
+
+
+    <div class="container mx-auto p-4 md:p-8 max-w-7xl">
+
+        <header class="mb-8 pb-4 border-b border-gray-200">
+            <h1 class="text-3xl md:text-4xl font-bold text-indigo-600">🚀 집현전 대시보드</h1>
+            <p class="mt-2 text-lg text-gray-600">
+                이 대시보드는 '출퇴근 기록'과 '팀 주요 일정' 데이터를 시각화하여, 팀원의 현황을 쉽게 파악할 수 있도록 돕습니다. <span class="font-semibold text-indigo-500">모든 기록은 이제 데이터베이스에 영구 저장됩니다!</span>
+            </p>
+        </header>
+        
+        <p id="authStatus" class="mb-4 text-sm text-gray-500"></p>
+
+        <div class="mb-6">
+            <label for="userFilter" class="block text-sm font-medium text-gray-700 mb-2">팀원 조회 필터:</label>
+            <select id="userFilter" class="w-full md:w-64 p-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <option value="전체">전체 보기</option>
+            </select>
+        </div>
+        
+        <!-- 출퇴근 기록 입력 섹션 -->
+        <section id="attendanceInput" class="bg-indigo-50 p-6 rounded-lg shadow-inner mb-8">
+            <h2 class="text-xl font-semibold mb-4 text-indigo-700">✍️ 출퇴근 기록하기</h2>
+            
+            <div class="flex flex-col md:flex-row space-y-3 md:space-y-0 md:space-x-4 items-center">
+                
+                <!-- 기록할 팀원 선택 -->
+                <div class="w-full md:w-1/3">
+                    <label for="recordUserSelect" class="block text-sm font-medium text-indigo-700 mb-1">기록할 팀원:</label>
+                    <select id="recordUserSelect" class="w-full p-2 border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+                        <!-- Options populated by JS -->
+                    </select>
+                </div>
+
+                <!-- 장소 선택 -->
+                <div class="w-full md:w-1/3">
+                    <label for="recordLocationSelect" class="block text-sm font-medium text-indigo-700 mb-1">장소 선택:</label>
+                    <select id="recordLocationSelect" class="w-full p-2 border border-indigo-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white">
+                        <option value="사무실">🏢 사무실</option>
+                        <option value="집">🏠 집</option>
+                        <option value="기타">📍 기타</option>
+                    </select>
+                </div>
+
+                <!-- 출퇴근 버튼 -->
+                <div class="w-full md:w-1/3 flex space-x-4">
+                    <button id="checkInBtn" class="w-1/2 p-3 font-bold text-white bg-green-500 rounded-lg hover:bg-green-600 transition duration-150 shadow-lg" disabled>
+                        출근 (Check-in)
+                    </button>
+                    <button id="checkOutBtn" class="w-1/2 p-3 font-bold text-white bg-red-500 rounded-lg hover:bg-red-600 transition duration-150 shadow-lg" disabled>
+                        퇴근 (Check-out)
+                    </button>
+                </div>
+            </div>
+            <p id="recordMessage" class="mt-3 text-sm text-center text-gray-600 h-5"></p>
+        </section>
+
+        <main class="space-y-8">
+            
+            <!-- 팀 주요 일정 섹션 (UPDATED: 캘린더 뷰어) -->
+            <section id="scheduleSection" class="bg-white p-4 md:p-6 rounded-lg shadow-md">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-2xl font-semibold text-gray-700">🗓️ 팀 주요 일정 뷰어</h2>
+                    <button id="openScheduleModalBtn" class="flex items-center space-x-1 px-3 py-2 text-sm font-bold text-white bg-indigo-500 rounded-lg hover:bg-indigo-600 transition duration-150 shadow-lg">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path></svg>
+                        <span>일정 추가</span>
+                    </button>
+                </div>
+                
+                <!-- Viewer Controls -->
+                <div class="flex flex-col md:flex-row justify-between items-center mb-4 space-y-2 md:space-y-0">
+                    <div class="flex space-x-2">
+                        <button id="prevBtn" class="px-3 py-1 bg-gray-200 rounded-lg hover:bg-gray-300 transition text-sm">◀️ 이전</button>
+                        <span id="currentViewDisplay" class="font-bold text-lg text-indigo-700 min-w-[150px] text-center"></span>
+                        <button id="nextBtn" class="px-3 py-1 bg-gray-200 rounded-lg hover:bg-gray-300 transition text-sm">다음 ▶️</button>
+                    </div>
+                    
+                    <div id="viewModeTabs" class="flex space-x-1 p-1 bg-gray-100 rounded-lg">
+                        <button data-mode="day" class="tab-button px-3 py-1 text-sm rounded-lg hover:bg-white transition bg-indigo-500 text-white">일간</button>
+                        <button data-mode="week" class="tab-button px-3 py-1 text-sm rounded-lg hover:bg-white transition">주간</button>
+                        <button data-mode="month" class="tab-button px-3 py-1 text-sm rounded-lg hover:bg-white transition">월간</button>
+                    </div>
+                </div>
+
+                <!-- Schedule Viewer Content -->
+                <div id="scheduleViewerContent" class="min-h-[300px]">
+                    <p class="text-center text-gray-500" id="scheduleEmptyMessage">일정 데이터를 로딩 중입니다...</p>
+                </div>
+            </section>
+            
+            <!-- 오늘의 현황 섹션 -->
+            <section id="todayStatusSection">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700">오늘의 현황</h2>
+                <p class="mb-4 text-gray-600">팀원의 가장 최근 출퇴근 상태를 보여줍니다. (실시간 기록 반영)</p>
+                <div id="todayStatusContainer" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                </div>
+            </section>
+
+            <!-- 주간 근무 시간 섹션 -->
+            <section id="weeklyHoursSection" class="bg-white p-4 md:p-6 rounded-lg shadow-md">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700">주간 근무 시간</h2>
+                <p class="mb-4 text-gray-600">선택된 팀원(들)의 최근 7일간 일별 총 근무 시간을 막대 그래프로 보여줍니다.</p>
+                <div class="chart-container">
+                    <canvas id="workHoursChart"></canvas>
+                </div>
+            </section>
+
+            <!-- 전체 출퇴근 기록 섹션 -->
+            <section id="logTableSection" class="bg-white p-4 md:p-6 rounded-lg shadow-md overflow-x-auto">
+                <h2 class="text-2xl font-semibold mb-4 text-gray-700">전체 출퇴근 기록</h2>
+                <p class="mb-4 text-gray-600">이 표는 팀원들의 모든 출퇴근 **기록(로그)**을 보여줍니다. 필터를 변경하면 내용이 업데이트됩니다.</p>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">날짜</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">이름</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">구분</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">장소</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">시간</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">기록자 ID</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">기록 ID</th>
+                            </tr>
+                        </thead>
+                        <tbody id="logTableBody" class="bg-white divide-y divide-gray-200">
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script type="module">
+        // Firebase modules imported via global window object
+        const { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, getFirestore, addDoc, onSnapshot, collection, query, where, setLogLevel } = window;
+        const { __app_id, __firebase_config, __initial_auth_token } = window;
+
+        // Firebase Setup
+        const app = initializeApp(__firebase_config);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        const appId = __app_id;
+        const ATTENDANCE_COLLECTION_PATH = `artifacts/${appId}/public/data/attendance_logs`;
+        const SCHEDULE_COLLECTION_PATH = `artifacts/${appId}/public/data/team_schedules`; // New Collection for Schedules
+        const attendanceCollectionRef = collection(db, ATTENDANCE_COLLECTION_PATH);
+        const scheduleCollectionRef = collection(db, SCHEDULE_COLLECTION_PATH);
+        setLogLevel('Debug'); // Enable Firestore logging
+
+        let userId = null;
+        let attendanceLog = []; // Local mirror of Attendance data
+        let schedules = [];     // Local mirror of Schedule data
+        
+        // FIX: Ensure only single entries for each user
+        const users = ['송윤섭', '신진호']; 
+
+        let isAuthReady = false;
+
+        // Attendance UI Elements
+        const userFilter = document.getElementById('userFilter');
+        const recordUserSelect = document.getElementById('recordUserSelect');
+        const recordLocationSelect = document.getElementById('recordLocationSelect');
+        const checkInBtn = document.getElementById('checkInBtn');
+        const checkOutBtn = document.getElementById('checkOutBtn');
+        const recordMessage = document.getElementById('recordMessage');
+        const todayStatusContainer = document.getElementById('todayStatusContainer');
+        const logTableBody = document.getElementById('logTableBody');
+        const ctx = document.getElementById('workHoursChart').getContext('2d');
+        
+        // General UI Elements
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const authStatus = document.getElementById('authStatus');
+
+        // Schedule UI Elements
+        const scheduleModal = document.getElementById('scheduleModal');
+        const openScheduleModalBtn = document.getElementById('openScheduleModalBtn');
+        const closeModalBtn = document.getElementById('closeModalBtn');
+        const scheduleForm = document.getElementById('scheduleForm');
+        const scheduleUserSelect = document.getElementById('scheduleUserSelect');
+        const scheduleStartTimeInput = document.getElementById('scheduleStartTime'); 
+        const scheduleEndTimeInput = document.getElementById('scheduleEndTime');   
+        const scheduleViewerContent = document.getElementById('scheduleViewerContent');
+        const scheduleEmptyMessage = document.getElementById('scheduleEmptyMessage');
+        const scheduleMessage = document.getElementById('scheduleMessage');
+        
+        // Schedule Viewer Control Elements (NEW)
+        const viewModeTabs = document.getElementById('viewModeTabs');
+        const prevBtn = document.getElementById('prevBtn');
+        const nextBtn = document.getElementById('nextBtn');
+        const currentViewDisplay = document.getElementById('currentViewDisplay');
+        
+        let workHoursChart;
+        let currentViewMode = 'day'; // 'day', 'week', 'month'
+        let currentViewerDate = new Date(); // Start date for the viewer
+
+        // --- AUTHENTICATION & INITIALIZATION ---
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                userId = user.uid;
+                authStatus.textContent = `인증 완료. 사용자 ID: ${userId}`;
+            } else {
+                try {
+                    if (__initial_auth_token) {
+                        // Use provided custom token
+                        const credential = await signInWithCustomToken(auth, __initial_auth_token);
+                        userId = credential.user.uid;
+                        authStatus.textContent = `인증 완료. 사용자 ID: ${userId}`;
+                    } else {
+                        // Fallback to anonymous sign-in if no token is available
+                        const anonUser = await signInAnonymously(auth);
+                        userId = anonUser.user.uid;
+                        authStatus.textContent = `익명 사용자. ID: ${userId}`;
+                    }
+                } catch (error) {
+                    console.error("Firebase Auth Error:", error);
+                    authStatus.textContent = "인증 실패. 데이터를 기록할 수 없습니다.";
+                    return;
+                }
+            }
+            isAuthReady = true;
+            initApp();
+        });
+
+
+        function initApp() {
+            populateUserFilters();
+            initRecordingControls();
+            initScheduleControls(); 
+            userFilter.addEventListener('change', updateDashboard);
+            listenForAttendanceUpdates();
+            listenForScheduleUpdates(); 
+            
+            // Enable buttons after auth is ready
+            checkInBtn.disabled = false;
+            checkOutBtn.disabled = false;
+        }
+
+        // --- FIREBASE REAL-TIME LISTENERS ---
+
+        // 1. Attendance Listener (Existing)
+        function listenForAttendanceUpdates() {
+            if (!isAuthReady) return;
+
+            const q = query(attendanceCollectionRef);
+
+            onSnapshot(q, (snapshot) => {
+                const newLogs = [];
+                snapshot.forEach((doc) => {
+                    newLogs.push({ id: doc.id, ...doc.data() }); // Include Firestore Document ID
+                });
+
+                // Sort logs in memory: Date DESC, Time DESC
+                newLogs.sort((a, b) => {
+                    if (a.date !== b.date) return b.date.localeCompare(a.date);
+                    return b.time.localeCompare(a.time);
+                });
+
+                attendanceLog = newLogs;
+                updateDashboard();
+                if (schedules.length > -1) { 
+                     loadingOverlay.style.display = 'none';
+                }
+            }, (error) => {
+                console.error("Error fetching attendance logs:", error);
+                loadingOverlay.style.display = 'none';
+                showMessage('출퇴근 데이터 로딩 중 오류가 발생했습니다.', 'text-red-600');
+            });
+        }
+        
+        // 2. Schedule Listener (UPDATED)
+        function listenForScheduleUpdates() {
+            if (!isAuthReady) return;
+            
+            const q = query(scheduleCollectionRef); 
+
+            onSnapshot(q, (snapshot) => {
+                const newSchedules = [];
+                snapshot.forEach((doc) => {
+                    newSchedules.push({ id: doc.id, ...doc.data() });
+                });
+
+                // Sort schedules by Date ASC, then StartTime ASC (for local sorting)
+                newSchedules.sort((a, b) => {
+                    if (a.date !== b.date) return a.date.localeCompare(b.date);
+                    const timeA = a.startTime || '23:59'; 
+                    const timeB = b.startTime || '23:59';
+                    return timeA.localeCompare(timeB);
+                });
+
+                schedules = newSchedules;
+                renderScheduleViewer();
+                
+                if (attendanceLog.length > -1) {
+                     loadingOverlay.style.display = 'none';
+                }
+
+            }, (error) => {
+                console.error("Error fetching schedules:", error);
+                scheduleViewerContent.innerHTML = '<p class="text-center text-red-500">일정 데이터를 로딩하는 중 오류가 발생했습니다.</p>';
+            });
+        }
+
+        // --- UTILITY FUNCTIONS ---
+        function populateUserFilters() {
+            
+            userFilter.innerHTML = '<option value="전체">전체 보기</option>';
+            recordUserSelect.innerHTML = '';
+            scheduleUserSelect.innerHTML = '';
+
+            users.forEach(user => {
+                const filterOption = document.createElement('option');
+                filterOption.value = user;
+                filterOption.textContent = user;
+                userFilter.appendChild(filterOption);
+
+                const recordOption = document.createElement('option');
+                recordOption.value = user;
+                recordOption.textContent = user;
+                recordUserSelect.appendChild(recordOption);
+                
+                const scheduleOption = document.createElement('option');
+                scheduleOption.value = user;
+                scheduleOption.textContent = user;
+                scheduleUserSelect.appendChild(scheduleOption);
+            });
+        }
+
+        function initRecordingControls() {
+            checkInBtn.addEventListener('click', () => recordAttendance('출근'));
+            checkOutBtn.addEventListener('click', () => recordAttendance('퇴근'));
+        }
+        
+        // Schedule Controls (UPDATED)
+        function initScheduleControls() {
+            openScheduleModalBtn.addEventListener('click', openScheduleModal);
+            closeModalBtn.addEventListener('click', closeScheduleModal);
+            scheduleForm.addEventListener('submit', handleScheduleSubmit);
+            scheduleModal.addEventListener('click', (e) => {
+                if (e.target === scheduleModal) {
+                    closeScheduleModal();
+                }
+            });
+            
+            // Viewer Controls Setup
+            viewModeTabs.querySelectorAll('.tab-button').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    currentViewMode = e.target.dataset.mode;
+                    updateViewModeTabStyles(currentViewMode);
+                    renderScheduleViewer();
+                });
+            });
+            
+            prevBtn.addEventListener('click', () => navigateViewer(-1));
+            nextBtn.addEventListener('click', () => navigateViewer(1));
+            
+            // Initial style setup
+            updateViewModeTabStyles(currentViewMode);
+        }
+        
+        function updateViewModeTabStyles(mode) {
+            viewModeTabs.querySelectorAll('.tab-button').forEach(button => {
+                if (button.dataset.mode === mode) {
+                    button.classList.add('bg-indigo-500', 'text-white');
+                    button.classList.remove('bg-gray-100', 'text-gray-700');
+                } else {
+                    button.classList.remove('bg-indigo-500', 'text-white');
+                    button.classList.add('bg-gray-100', 'text-gray-700');
+                }
+            });
+        }
+        
+        function navigateViewer(direction) {
+            let newDate = new Date(currentViewerDate);
+            if (currentViewMode === 'day') {
+                newDate.setDate(newDate.getDate() + direction);
+            } else if (currentViewMode === 'week') {
+                newDate.setDate(newDate.getDate() + direction * 7);
+            } else if (currentViewMode === 'month') {
+                newDate.setMonth(newDate.getMonth() + direction);
+            }
+            currentViewerDate = newDate;
+            renderScheduleViewer();
+        }
+
+        // Function to get the current time rounded to the nearest 30 minutes
+        function getRoundedTime(date) {
+            const minutes = date.getMinutes();
+            let roundedMinutes;
+            let hour = date.getHours();
+
+            if (minutes < 15) {
+                roundedMinutes = 0;
+            } else if (minutes < 45) {
+                roundedMinutes = 30;
+            } else {
+                // Round up to the next hour
+                hour = (hour + 1) % 24;
+                roundedMinutes = 0;
+            }
+
+            return String(hour).padStart(2, '0') + ':' + String(roundedMinutes).padStart(2, '0');
+        }
+
+
+        function openScheduleModal() {
+            if (!isAuthReady || !userId) {
+                showMessage('인증 상태를 확인 중입니다. 잠시 후 다시 시도해 주세요.', 'text-red-500');
+                return;
+            }
+            const { date } = getFormattedDateTime();
+            
+            const now = new Date();
+            const startTime = getRoundedTime(new Date(now));
+            
+            // Set end time 1 hour after start time 
+            const [startH, startM] = startTime.split(':').map(Number);
+            const endTimeDate = new Date();
+            endTimeDate.setHours(startH);
+            endTimeDate.setMinutes(startM + 60); // Add 60 minutes
+            const endTime = getRoundedTime(endTimeDate);
+
+            scheduleModal.style.display = 'flex';
+            document.getElementById('scheduleDate').value = date;
+            
+            scheduleStartTimeInput.value = startTime; 
+            scheduleEndTimeInput.value = endTime; 
+        }
+
+
+        function closeScheduleModal() {
+            scheduleModal.style.display = 'none';
+            scheduleForm.reset();
+            scheduleMessage.textContent = '';
+        }
+
+        function handleScheduleSubmit(e) {
+            e.preventDefault();
+            addSchedule();
+        }
+
+        function getFormattedDateTime(dateObj = new Date()) {
+            const year = dateObj.getFullYear();
+            const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const day = String(dateObj.getDate()).padStart(2, '0');
+            const hours = String(dateObj.getHours()).padStart(2, '0');
+            const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+            const seconds = String(dateObj.getSeconds()).padStart(2, '0');
+
+            // date (YYYY-MM-DD)
+            const date = `${year}-${month}-${day}`;
+            // fullTime (HH:MM:SS) for attendance logs
+            const fullTime = `${hours}:${minutes}:${seconds}`;
+
+            return { date, fullTime, year, month, day, dateObj };
+        }
+        
+        // --- ATTENDANCE RECORDING (Firestore Write) ---
+        async function recordAttendance(type) {
+            if (!isAuthReady || !userId) {
+                showMessage('인증 상태를 확인 중입니다. 잠시 후 다시 시도해 주세요.', 'text-red-500');
+                return;
+            }
+
+            const userName = recordUserSelect.value;
+            const location = recordLocationSelect.value;
+            const { date, fullTime } = getFormattedDateTime(); // Use fullTime for log recording
+            
+            if (!userName) {
+                showMessage('기록할 팀원을 선택해 주세요.', 'text-red-500');
+                return;
+            }
+
+            // 1. 중복 체크 및 순서 확인 
+            const todayLogs = attendanceLog
+                .filter(log => log.name === userName && log.date === date);
+            
+            const lastLogType = todayLogs.length > 0 ? todayLogs[0].type : '퇴근';
+
+            if (type === '출근' && lastLogType === '출근') {
+                showMessage(`[${userName}] 님은 이미 출근 기록(${todayLogs[0].time})이 있습니다.`, 'text-yellow-700');
+                return;
+            }
+            if (type === '퇴근' && lastLogType === '퇴근') {
+                showMessage(`[${userName}] 님은 이미 퇴근했거나, 출근 기록이 없습니다.`, 'text-yellow-700');
+                return;
+            }
+            
+            // 2. 새로운 기록 객체 생성
+            const newLog = { 
+                date, 
+                name: userName, 
+                type, 
+                time: fullTime, 
+                location: type === '출근' ? location : '', 
+                recorderId: userId, 
+                timestamp: Date.now()
+            };
+
+            // 3. Firestore에 기록 추가
+            try {
+                await addDoc(attendanceCollectionRef, newLog);
+                showMessage(`✅ [${userName}] 님의 ${type} 기록 완료: ${date} ${fullTime} (${type === '출근' ? location : '장소 미기록'})`, 'text-green-700');
+            } catch (error) {
+                console.error("Error adding attendance document: ", error);
+                showMessage(`기록 실패! 오류: ${error.code || error.message}`, 'text-red-600');
+            }
+        }
+        
+        // --- SCHEDULE RECORDING (Firestore Write) ---
+        async function addSchedule() {
+            if (!isAuthReady || !userId) {
+                scheduleMessage.textContent = '인증 상태를 확인 중입니다. 잠시 후 다시 시도해 주세요.';
+                scheduleMessage.className = 'mt-3 text-sm text-center text-red-500 font-medium';
+                return;
+            }
+
+            const name = scheduleUserSelect.value;
+            const date = document.getElementById('scheduleDate').value;
+            const startTime = scheduleStartTimeInput.value; 
+            const endTime = scheduleEndTimeInput.value;   
+            const event = document.getElementById('scheduleEvent').value;
+            const details = document.getElementById('scheduleDetails').value;
+            
+            if (!name || !date || !event) {
+                scheduleMessage.textContent = '팀원, 날짜, 일정 내용은 필수 입력 항목입니다.';
+                scheduleMessage.className = 'mt-3 text-sm text-center text-yellow-700 font-medium';
+                return;
+            }
+
+            if ((startTime && !endTime) || (!startTime && endTime)) {
+                scheduleMessage.textContent = '시작 시간과 종료 시간은 함께 입력해야 합니다.';
+                scheduleMessage.className = 'mt-3 text-sm text-center text-yellow-700 font-medium';
+                return;
+            }
+            
+            if (startTime && endTime && startTime >= endTime) {
+                scheduleMessage.textContent = '종료 시간은 시작 시간보다 늦어야 합니다.';
+                scheduleMessage.className = 'mt-3 text-sm text-center text-yellow-700 font-medium';
+                return;
+            }
+            
+            const newSchedule = { 
+                name, 
+                date, 
+                startTime: startTime || null, 
+                endTime: endTime || null,     
+                event,
+                details,
+                recorderId: userId, 
+                timestamp: Date.now()
+            };
+
+            try {
+                await addDoc(scheduleCollectionRef, newSchedule);
+                scheduleMessage.textContent = `✅ [${name}] 님의 일정 (${date}${startTime ? ' ' + startTime + '-' + endTime : ''}, ${event}) 추가 완료!`;
+                scheduleMessage.className = 'mt-3 text-sm text-center text-green-700 font-medium';
+                
+                setTimeout(closeScheduleModal, 1500);
+            } catch (error) {
+                console.error("Error adding schedule document: ", error);
+                scheduleMessage.textContent = `일정 기록 실패! 오류: ${error.code || error.message}`;
+                scheduleMessage.className = 'mt-3 text-sm text-center text-red-600 font-medium';
+            }
+        }
+
+        // --- DASHBOARD RENDERING ---
+        function showMessage(message, colorClass) {
+            recordMessage.textContent = message;
+            recordMessage.className = `mt-3 text-sm text-center ${colorClass} font-medium`;
+            
+            setTimeout(() => {
+                recordMessage.textContent = '';
+                recordMessage.className = 'mt-3 text-sm text-center text-gray-600 h-5';
+            }, 3000);
+        }
+
+        function updateDashboard() {
+            const selectedUser = userFilter.value;
+            renderTodayStatus(selectedUser);
+            renderLogTable(selectedUser);
+            renderWorkHoursChart(selectedUser);
+        }
+        
+        // --- SCHEDULE VIEWER RENDERER (NEW) ---
+        function renderScheduleViewer() {
+            scheduleViewerContent.innerHTML = '';
+            scheduleEmptyMessage.style.display = 'none';
+            
+            if (schedules.length === 0) {
+                scheduleViewerContent.innerHTML = '<p class="text-center text-gray-500 min-h-[100px] flex items-center justify-center">등록된 주요 일정이 없습니다.</p>';
+                return;
+            }
+            
+            const selectedDate = currentViewerDate;
+
+            // 1. Set Display Title
+            if (currentViewMode === 'day') {
+                currentViewDisplay.textContent = `${selectedDate.getFullYear()}년 ${selectedDate.getMonth() + 1}월 ${selectedDate.getDate()}일`;
+                renderDayView(selectedDate);
+            } else if (currentViewMode === 'week') {
+                const startOfWeek = getStartOfWeek(selectedDate);
+                const endOfWeek = new Date(startOfWeek);
+                endOfWeek.setDate(endOfWeek.getDate() + 6);
+                currentViewDisplay.textContent = `${startOfWeek.getMonth() + 1}월 ${startOfWeek.getDate()}일 - ${endOfWeek.getMonth() + 1}월 ${endOfWeek.getDate()}일`;
+                renderWeekView(startOfWeek);
+            } else if (currentViewMode === 'month') {
+                currentViewDisplay.textContent = `${selectedDate.getFullYear()}년 ${selectedDate.getMonth() + 1}월`;
+                renderMonthView(selectedDate);
+            }
+        }
+        
+        function getStartOfWeek(date) {
+            const day = date.getDay(); // 0 (Sun) to 6 (Sat)
+            const diff = date.getDate() - day;
+            const startOfWeek = new Date(date.setDate(diff));
+            startOfWeek.setHours(0, 0, 0, 0);
+            return startOfWeek;
+        }
+        
+        // Helper function to get schedules for a specific date (YYYY-MM-DD)
+        function getSchedulesForDate(dateStr) {
+            return schedules.filter(s => s.date === dateStr);
+        }
+
+        // --- View Implementations ---
+
+        function renderDayView(date) {
+            const dateStr = getFormattedDateTime(date).date;
+            const dailySchedules = getSchedulesForDate(dateStr);
+
+            if (dailySchedules.length === 0) {
+                scheduleViewerContent.innerHTML = `<p class="text-center text-gray-500 mt-8">선택된 날짜(${dateStr})에 일정이 없습니다.</p>`;
+                return;
+            }
+
+            let html = '<div class="space-y-4 pt-2">';
+            dailySchedules.forEach(s => {
+                const timeDisplay = s.startTime && s.endTime ? `${s.startTime} - ${s.endTime}` : (s.startTime ? `${s.startTime} 시작` : '종일');
+                const userClass = `user-${s.name.replace(/\s/g, '-')}`;
+                html += `
+                    <div class="p-4 rounded-lg shadow-sm border border-gray-200 ${userClass}">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-md font-bold text-gray-900">${s.event}</span>
+                            <span class="text-sm font-semibold text-gray-700">${s.name}</span>
+                        </div>
+                        <p class="text-sm text-gray-600 mb-2">${timeDisplay}</p>
+                        ${s.details ? `<p class="text-sm text-gray-700 bg-white p-2 rounded">${s.details}</p>` : ''}
+                        <p class="text-xs text-gray-400 mt-2 text-right">기록자 ID: ${s.recorderId.substring(0, 8)}...</p>
+                    </div>
+                `;
+            });
+            html += '</div>';
+            scheduleViewerContent.innerHTML = html;
+        }
+        
+        // Month View Implementation (Simplified Calendar Grid)
+        function renderMonthView(date) {
+            const todayStr = getFormattedDateTime().date;
+            const firstDayOfMonth = new Date(date.getFullYear(), date.getMonth(), 1);
+            const lastDayOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0);
+            const startDate = getStartOfWeek(firstDayOfMonth); // Start on Sunday
+            const endDate = new Date(startDate);
+            endDate.setDate(startDate.getDate() + 41); // Display up to 6 weeks
+
+            const daysOfWeek = ['일', '월', '화', '수', '목', '금', '토'];
+            let html = '<div class="calendar-grid">';
+
+            // Header Row
+            daysOfWeek.forEach(day => {
+                html += `<div class="calendar-header-cell">${day}</div>`;
+            });
+
+            let currentDay = new Date(startDate);
+            while (currentDay <= endDate) {
+                const currentDayStr = getFormattedDateTime(currentDay).date;
+                const dailySchedules = getSchedulesForDate(currentDayStr);
+                const isCurrentMonth = currentDay.getMonth() === date.getMonth();
+                const isToday = currentDayStr === todayStr;
+                
+                let dayClasses = 'calendar-day-cell';
+                if (isCurrentMonth) dayClasses += ' current-month';
+                if (isToday) dayClasses += ' today';
+                if (currentDay.getDay() === 0) dayClasses += ' text-red-500'; // Sunday
+                if (currentDay.getDay() === 6) dayClasses += ' text-blue-500'; // Saturday
+                
+                html += `<div class="${dayClasses}" data-date="${currentDayStr}">
+                    <span class="day-number">${currentDay.getDate()}</span>
+                    ${dailySchedules.slice(0, 3).map(s => { // Show max 3 schedules
+                        const userClass = `user-${s.name.replace(/\s/g, '-')}`;
+                        return `<div class="schedule-item-cal ${userClass}" title="${s.event} (${s.name})">${s.event}</div>`;
+                    }).join('')}
+                    ${dailySchedules.length > 3 ? `<div class="schedule-item-cal bg-gray-200 text-gray-700 text-center">...외 ${dailySchedules.length - 3}건</div>` : ''}
+                </div>`;
+
+                currentDay.setDate(currentDay.getDate() + 1);
+            }
+
+            html += '</div>';
+            scheduleViewerContent.innerHTML = html;
+            
+            // Add click listener to change to Day View
+            scheduleViewerContent.querySelectorAll('.calendar-day-cell').forEach(cell => {
+                cell.addEventListener('click', (e) => {
+                    const dateStr = cell.dataset.date;
+                    const parts = dateStr.split('-').map(Number);
+                    currentViewerDate = new Date(parts[0], parts[1] - 1, parts[2]);
+                    currentViewMode = 'day';
+                    updateViewModeTabStyles(currentViewMode);
+                    renderScheduleViewer();
+                });
+            });
+        }
+        
+        // Week View Implementation (Simple List by Day)
+        function renderWeekView(startOfWeek) {
+            let html = '<div class="space-y-6 pt-2">';
+            let currentDay = new Date(startOfWeek);
+            const todayStr = getFormattedDateTime().date;
+            
+            for (let i = 0; i < 7; i++) {
+                const dayStr = getFormattedDateTime(currentDay).date;
+                const dailySchedules = getSchedulesForDate(dayStr);
+                const isToday = dayStr === todayStr;
+                
+                let dayLabel = `${currentDay.getMonth() + 1}월 ${currentDay.getDate()}일 (${['일', '월', '화', '수', '목', '금', '토'][currentDay.getDay()]})`;
+                
+                html += `
+                    <div class="bg-gray-50 p-4 rounded-lg shadow-inner ${isToday ? 'border-2 border-indigo-500' : 'border border-gray-200'}">
+                        <h3 class="text-lg font-bold ${isToday ? 'text-indigo-700' : 'text-gray-700'} mb-3">${dayLabel}</h3>
+                        <div class="space-y-2">
+                `;
+                
+                if (dailySchedules.length === 0) {
+                    html += '<p class="text-sm text-gray-500">일정 없음</p>';
+                } else {
+                    dailySchedules.forEach(s => {
+                        const timeDisplay = s.startTime && s.endTime ? `${s.startTime}-${s.endTime}` : (s.startTime ? `${s.startTime}` : '종일');
+                        const userClass = `user-${s.name.replace(/\s/g, '-')}`;
+                        html += `
+                            <div class="flex items-center space-x-2 ${userClass} p-2 rounded-md">
+                                <span class="text-xs font-semibold">${s.name}</span>
+                                <span class="text-sm font-medium">${s.event}</span>
+                                <span class="text-xs text-gray-600">${timeDisplay}</span>
+                            </div>
+                        `;
+                    });
+                }
+                
+                html += '</div></div>';
+                currentDay.setDate(currentDay.getDate() + 1);
+            }
+            html += '</div>';
+            scheduleViewerContent.innerHTML = html;
+        }
+
+        // Attendance Log and Chart Renderers (Unchanged)
+        function renderTodayStatus(selectedUser) {
+            todayStatusContainer.innerHTML = '';
+            const todayStr = getFormattedDateTime().date; 
+            const usersToDisplay = (selectedUser === '전체') ? users : [selectedUser];
+
+            usersToDisplay.forEach(user => {
+                const lastLog = attendanceLog.find(log => log.name === user && log.date === todayStr);
+
+                let status = '기록 없음';
+                let time = '';
+                let location = '';
+                let color = 'text-gray-500';
+                let borderColor = 'border-gray-400';
+
+                if (lastLog) {
+                    status = lastLog.type;
+                    time = lastLog.time;
+                    location = lastLog.location || '';
+                    color = (lastLog.type === '출근') ? 'text-green-600' : 'text-blue-600';
+                    borderColor = (lastLog.type === '출근') ? 'border-green-500' : 'border-blue-500';
+                }
+
+                const card = `
+                    <div class="bg-white p-6 rounded-lg shadow-md border-l-4 ${borderColor}">
+                        <h3 class="text-xl font-semibold text-gray-800">${user}</h3>
+                        <p class="text-2xl font-bold ${color} mt-2">${status}</p>
+                        <p class="text-sm text-gray-500 mt-1">${time ? `(${time.substring(0, 5)} 기준)` : ''}</p>
+                        ${status === '출근' && location ? `<p class="text-xs text-gray-400">장소: ${location}</p>` : ''}
+                    </div>
+                `;
+                todayStatusContainer.innerHTML += card;
+            });
+        }
+
+        function renderLogTable(selectedUser) {
+            logTableBody.innerHTML = '';
+            const filteredLogs = (selectedUser === '전체') 
+                ? attendanceLog 
+                : attendanceLog.filter(log => log.name === selectedUser);
+            
+            if (filteredLogs.length === 0) {
+                logTableBody.innerHTML = `<tr><td colspan="7" class="px-6 py-4 text-center text-gray-500">표시할 데이터가 없습니다.</td></tr>`;
+                return;
+            }
+
+            filteredLogs.forEach(log => {
+                const recorderIdDisplay = (log.recorderId || 'N/A').substring(0, 8) + '...';
+                const logIdDisplay = (log.id || 'N/A').substring(0, 6) + '...';
+                
+                const row = `
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">${log.date}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">${log.name}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${log.type === '출근' ? 'bg-green-100 text-green-800' : 'bg-blue-100 text-blue-800'}">
+                                ${log.type}
+                            </span>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${log.location || '-'}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${log.time}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-400 truncate max-w-xs" title="${log.recorderId || 'N/A'}">${recorderIdDisplay}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-400 truncate max-w-xs" title="${log.id || 'N/A'}">${logIdDisplay}</td>
+                    </tr>
+                `;
+                logTableBody.innerHTML += row;
+            });
+        }
+
+        function calculateWorkHours(logs) {
+            const workHoursByDate = {};
+            const usersInLogs = [...new Set(logs.map(log => log.name))];
+            const datesInLogs = [...new Set(logs.map(log => log.date))].sort();
+
+            datesInLogs.forEach(date => {
+                workHoursByDate[date] = {};
+                usersInLogs.forEach(user => {
+                    workHoursByDate[date][user] = 0;
+                });
+
+                usersInLogs.forEach(user => {
+                    const userDateLogs = logs
+                        .filter(log => log.name === user && log.date === date)
+                        .sort((a, b) => a.time.localeCompare(b.time));
+                    
+                    let checkInTime = null;
+                    for (const log of userDateLogs) {
+                        if (log.type === '출근' && !checkInTime) {
+                            checkInTime = new Date(`${log.date}T${log.time}`);
+                        } else if (log.type === '퇴근' && checkInTime) {
+                            const checkOutTime = new Date(`${log.date}T${log.time}`);
+                            const durationMs = checkOutTime - checkInTime;
+                            const hours = durationMs / (1000 * 60 * 60);
+
+                            workHoursByDate[date][user] += hours;
+                            checkInTime = null; 
+                        }
+                    }
+                });
+            });
+            return workHoursByDate;
+        }
+
+        function renderWorkHoursChart(selectedUser) {
+            const allDates = [...new Set(attendanceLog.map(log => log.date))].sort();
+            const last7Days = allDates.slice(-7);
+            const filteredLogs = attendanceLog.filter(log => last7Days.includes(log.date));
+            const workHoursData = calculateWorkHours(filteredLogs);
+
+            let datasets = [];
+            const userColors = {
+                '송윤섭': 'rgba(79, 70, 229, 0.7)', 
+                '신진호': 'rgba(30, 144, 255, 0.7)' 
+            };
+            const userBorderColors = {
+                '송윤섭': 'rgba(79, 70, 229, 1)',
+                '신진호': 'rgba(30, 144, 255, 1)'
+            };
+
+            if (selectedUser === '전체') {
+                datasets = users.map(user => ({
+                    label: user,
+                    data: last7Days.map(date => workHoursData[date] ? workHoursData[date][user] : 0),
+                    backgroundColor: userColors[user],
+                    borderColor: userBorderColors[user],
+                    borderWidth: 1
+                }));
+            } else {
+                datasets = [{
+                    label: selectedUser,
+                    data: last7Days.map(date => workHoursData[date] ? workHoursData[date][selectedUser] : 0),
+                    backgroundColor: userColors[selectedUser],
+                    borderColor: userBorderColors[selectedUser],
+                    borderWidth: 1
+                }];
+            }
+
+            if (workHoursChart) {
+                workHoursChart.destroy();
+            }
+
+            workHoursChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: last7Days,
+                    datasets: datasets
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            stacked: selectedUser === '전체',
+                            grid: {
+                                display: false
+                            }
+                        },
+                        y: {
+                            stacked: selectedUser === '전체',
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: '근무 시간 (Hours)'
+                            },
+                            max: 10 
+                        }
+                    },
+                    plugins: {
+                        tooltip: {
+                            mode: 'index',
+                            intersect: false,
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.dataset.label || '';
+                                    if (label) {
+                                        label += ': ';
+                                    }
+                                    if (context.parsed.y !== null) {
+                                        label += context.parsed.y.toFixed(2) + ' 시간';
+                                    }
+                                    return label;
+                                }
+                            }
+                        },
+                        legend: {
+                            position: 'top',
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
